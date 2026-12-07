@@ -1,0 +1,8 @@
+# Versions used for Phase 2 (Python 3.11.9, Windows 11). Phase 1 was run with Python 3.13 and newer patch versions.
+numpy==2.4.6
+pandas==3.0.3
+scikit-learn==1.9.0
+scipy==1.17.1
+matplotlib==3.11.0
+joblib==1.5.3
+PyYAML==6.0.3

@@ -1,0 +1,37 @@
+A,B,model,r_e_train_min,r_e_train_max,r_e_test_min,r_e_test_max,pct_test_outside_train,max_abs_correction_needed,max_abs_correction_given,corr_needed_vs_ref_error
+Urban PM,Ammonium sulfate,LR,-18.08,24.05,-336.27,10.1,32.64,336.27,336.27,1.0
+Urban PM,Arizona road dust,LR,-18.08,24.05,-75.5,23.99,17.3,75.5,75.5,1.0
+Urban PM,Wood smoke,LR,-18.08,24.05,-1040.64,5.83,69.97,1040.64,1040.64,1.0
+Urban PM,Ammonium sulfate,RF,-10.72,9.13,-96.31,705.96,38.91,705.96,9.64,1.0
+Urban PM,Arizona road dust,RF,-10.72,9.13,-43.47,220.94,18.65,220.94,9.11,1.0
+Urban PM,Wood smoke,RF,-10.72,9.13,-253.8,237.15,74.34,253.8,9.64,1.0
+Urban PM,Ammonium sulfate,GBR,-10.46,7.66,-96.25,704.09,38.49,704.09,10.45,1.0
+Urban PM,Arizona road dust,GBR,-10.46,7.66,-41.77,219.07,19.78,219.07,10.06,1.0
+Urban PM,Wood smoke,GBR,-10.46,7.66,-255.67,235.27,74.34,255.67,10.44,1.0
+Ammonium sulfate,Urban PM,LR,-21.04,64.98,-10.64,88.85,10.03,88.85,88.85,1.0
+Ammonium sulfate,Arizona road dust,LR,-21.04,64.98,-4.13,139.48,11.46,139.48,139.48,1.0
+Ammonium sulfate,Wood smoke,LR,-21.04,64.98,-733.35,0.86,51.31,733.35,733.35,1.0
+Ammonium sulfate,Urban PM,RF,-38.47,45.59,-15.63,91.21,10.03,91.21,41.61,1.0
+Ammonium sulfate,Arizona road dust,RF,-38.47,45.59,-22.22,113.41,10.34,113.41,42.22,1.0
+Ammonium sulfate,Wood smoke,RF,-38.47,45.59,-539.44,1.84,58.31,539.44,32.34,1.0
+Ammonium sulfate,Urban PM,GBR,-42.15,41.63,-11.22,93.74,10.03,93.74,41.59,1.0
+Ammonium sulfate,Arizona road dust,GBR,-42.15,41.63,-34.13,115.14,9.89,115.14,41.59,1.0
+Ammonium sulfate,Wood smoke,GBR,-42.15,41.63,-566.22,-0.06,62.1,566.22,42.1,1.0
+Arizona road dust,Urban PM,LR,-16.24,61.37,-12.93,38.77,0.0,38.77,38.77,1.0
+Arizona road dust,Ammonium sulfate,LR,-16.24,61.37,-232.0,15.49,18.62,232.0,232.0,1.0
+Arizona road dust,Wood smoke,LR,-16.24,61.37,-990.66,4.22,55.69,990.66,990.66,1.0
+Arizona road dust,Urban PM,RF,-17.32,19.19,-13.73,75.17,10.03,75.17,17.12,1.0
+Arizona road dust,Ammonium sulfate,RF,-17.32,19.19,-110.61,493.21,35.15,493.21,17.12,1.0
+Arizona road dust,Wood smoke,RF,-17.32,19.19,-400.54,24.39,71.14,400.54,16.7,1.0
+Arizona road dust,Urban PM,GBR,-16.82,20.73,-12.21,71.64,10.03,71.64,20.7,1.0
+Arizona road dust,Ammonium sulfate,GBR,-16.82,20.73,-112.15,491.6,33.68,491.6,20.7,1.0
+Arizona road dust,Wood smoke,GBR,-16.82,20.73,-402.15,22.78,71.14,402.15,19.57,1.0
+Wood smoke,Urban PM,LR,-59.94,82.02,3.23,225.47,20.05,225.47,225.47,1.0
+Wood smoke,Ammonium sulfate,LR,-59.94,82.02,3.22,563.42,30.13,563.42,563.42,1.0
+Wood smoke,Arizona road dust,LR,-59.94,82.02,3.22,349.7,23.15,349.7,349.7,1.0
+Wood smoke,Urban PM,RF,-24.21,54.81,-0.32,248.46,31.83,248.46,46.04,1.0
+Wood smoke,Ammonium sulfate,RF,-24.21,54.81,0.0,488.78,35.56,488.78,46.04,1.0
+Wood smoke,Arizona road dust,RF,-24.21,54.81,0.0,399.6,33.71,399.6,46.04,1.0
+Wood smoke,Urban PM,GBR,-24.56,53.88,-0.8,249.44,31.83,249.44,53.85,1.0
+Wood smoke,Ammonium sulfate,GBR,-24.56,53.88,-0.18,489.72,35.56,489.72,53.85,1.0
+Wood smoke,Arizona road dust,GBR,-24.56,53.88,-0.18,399.76,33.71,399.76,53.85,1.0

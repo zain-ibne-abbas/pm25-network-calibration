@@ -1,0 +1,5 @@
+aerosol,minutes,levels,ref_min,ref_max,ref_mean,missing_sensor_values_1min,glitch_values_removed_3s,median_sensor_to_ref_ratio
+Ammonium sulfate,478,10,0.0,1048.28,196.747,0,1,0.596
+Arizona road dust,445,9,0.0,563.259,116.302,0,1,0.52
+Urban PM,399,9,0.0,343.72,82.906,0,2,0.499
+Wood smoke,343,10,0.0,579.464,89.16,0,2,1.729

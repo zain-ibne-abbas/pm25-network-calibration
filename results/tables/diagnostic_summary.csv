@@ -1,0 +1,4 @@
+model,pct_test_outside_train,max_abs_correction_needed,max_abs_correction_given,corr_needed_vs_ref_error
+GBR,33.695,327.715,31.145000000000003,1.0
+LR,21.6,284.135,284.135,1.0
+RF,34.43,326.70000000000005,24.730000000000004,1.0

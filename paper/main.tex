@@ -1,0 +1,360 @@
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{graphicx}
+\usepackage{textcomp}
+\usepackage{xcolor}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{siunitx}
+\usepackage{url}
+\sisetup{detect-all}
+\newcommand{\ugm}{\si{\micro\gram\per\cubic\metre}}
+\newcommand{\tbd}[1]{\textcolor{red}{#1}}
+\graphicspath{{figures/}}
+
+\begin{document}
+
+\title{Share the Mapping, Not the Error: Concentration-Robust Network Calibration of Low-Cost PM\textsubscript{2.5} Sensors}
+
+\author{
+\IEEEauthorblockN{Zain Ibn-e-Abbas}
+\IEEEauthorblockA{\textit{BS Artificial Intelligence (24i-0077)}\\
+\textit{FAST-NUCES}, Islamabad, Pakistan\\
+i240077@isb.nu.edu.pk}
+\and
+\IEEEauthorblockN{Dua Zainab}
+\IEEEauthorblockA{\textit{BS Artificial Intelligence (24i-0015)}\\
+\textit{FAST-NUCES}, Islamabad, Pakistan}
+}
+
+\maketitle
+
+\begin{abstract}
+Networks of low-cost PM\textsubscript{2.5} sensors are biased when the aerosol changes, and recalibrating every node against a reference instrument is impractical. Sousan \textit{et al.} (2025) proposed that a single reference group, kept beside a reference instrument, broadcast its live error to the other groups, which correct their readings with learned calibration models. Their evaluation, like our Phase~1 reproduction, exposed every group to the same chamber air, so the shared error and the error being corrected coincide. Using a public chamber dataset of eight Sensirion SPS30 sensors, four aerosols and a TEOM reference (12 train--test aerosol pairs, 100 random groupings), we show that under this co-located protocol a correction with no learned model matches the original method with linear regression (11.5 vs. 11.8~\ugm{}, $p = 0.79$). We then introduce a concentration-decoupled protocol in which the other groups see a different concentration of the same aerosol; there the original method becomes worse than no correction (170.7 vs. 128.9~\ugm{}). We propose mapping transfer, in which the reference group broadcasts a causal, continuously updated linear calibration map instead of its error, and shift augmentation, which trains models on gain-shifted copies of the known environment so that tree ensembles can extrapolate. Mapping transfer reduced the decoupled RMSE to 17.6~\ugm{} (better in all 12 pairs, $p < 0.001$) and matched the original method under co-location, and augmentation cut the error of gradient boosting by 74\% under co-location. The results suggest that networked sensors should share a calibration map rather than an error.
+\end{abstract}
+
+\begin{IEEEkeywords}
+low-cost sensors, PM\textsubscript{2.5}, network calibration, error transfer, distribution shift, data augmentation
+\end{IEEEkeywords}
+
+%=====================================================================
+\section{Introduction}
+
+Low-cost optical sensors such as the Sensirion SPS30 make it possible to measure fine particulate matter (PM\textsubscript{2.5}) at many more locations than certified reference instruments allow, but their readings depend on the aerosol being measured. An optical sensor infers mass from scattered light, and particles of different size, shape and refractive index scatter light differently \cite{kuula2020,giordano2021}. A sensor calibrated on one aerosol therefore under- or over-estimates another. In the chamber data used in this study, the same SPS30 units report about half of the reference concentration for ammonium sulfate, road dust and urban particulate matter, but about 1.7 times the reference for wood smoke \cite{tryner2020}. Recalibrating every sensor beside a reference instrument whenever the aerosol changes is impractical for networks of tens or hundreds of nodes \cite{zimmerman2022}.
+
+Sousan \textit{et al.}~\cite{sousan2025} proposed to calibrate an entire network with a single reference instrument. Sensors of the same make are organised in groups of three. One group, the reference group, stays beside the reference instrument and continuously measures its own error; this error is broadcast to the other groups, each of which uses a learned calibration model to convert it into a correction of its own reading. The authors report after-calibration $r^2$ of 0.91--1.00 and RMSE reductions of up to 88\%, with gradient boosting regression (GBR) as the most accurate model.
+
+In the first phase of this project we reimplemented the method from its published description and ran its full protocol on a public chamber dataset, because the authors' data are available only on request and their code is not public. The reproduction confirmed the central claim with linear regression (LR), which removed 89\% of the error introduced by a change of aerosol, but not with random forest (RF) or GBR, which removed about 16\%. The cause was an extrapolation failure: tree ensembles cannot output corrections larger than the errors they saw during training, and after a change of aerosol the corrections needed (a median of about 284~\ugm{} at the largest) were about ten times larger than those they produced (25--31~\ugm{}).
+
+Examining that result raised a more basic question. In both the original study and our reproduction, every group of sensors sits in the same chamber and is exposed to the same air at the same moment. The error that the reference group shares at minute $t$ is then very nearly the error that every other group makes at minute $t$, and adding it back largely returns the reference reading. In a real deployment the groups are separated in space and measure different concentrations, so an error expressed in \ugm{} at one site does not transfer to another. The published evaluation cannot reveal whether the method survives this, and the authors themselves list spatial separation and the use of one reference instrument for both correction and scoring as limitations \cite{sousan2025}.
+
+This paper addresses that gap. Its contributions are:
+\begin{enumerate}
+\item An analysis of the co-located evaluation showing that a correction with no learned model, which simply adds the shared error, matches the learned calibration models of \cite{sousan2025} and outperforms them for tree ensembles, so co-located accuracy largely reflects agreement between groups rather than calibration skill.
+\item A concentration-decoupled evaluation protocol that, using the same chamber data, exposes the non-reference groups to a different concentration of the same aerosol than the reference group. Under this protocol, the original additive transfer performs worse than no correction at all.
+\item \emph{Mapping transfer} (MT): the reference group broadcasts a causal, continuously updated linear calibration map instead of its error, and each group applies it after translating its readings into the reference group's sensor scale.
+\item \emph{Shift augmentation}, which trains calibration and harmonisation models on synthetic gain-shifted copies of the known environment so that tree ensembles can operate outside their training range.
+\end{enumerate}
+All methods are compared on identical groupings, aerosol pairs and random seeds, with paired non-parametric tests over aerosol pairs. Cases in which the proposed methods do not help are reported alongside those in which they do.
+
+%=====================================================================
+\section{Related Work}
+
+\textit{Network calibration with few references.} Calibration of a low-cost network usually propagates information from a small number of reference sites. Kizel \textit{et al.}~\cite{kizel2018} calibrated sensors node to node, each against a previously calibrated neighbour, and Vajs \textit{et al.}~\cite{vajs2023} propagated a machine-learning calibration along a chain of nodes from a reference station. Both approaches transfer a \emph{model} between nodes that are collocated during the transfer, and errors accumulate along the chain. deSouza \textit{et al.}~\cite{desouza2022} compared linear and machine-learning calibrations developed at collocation sites and applied across a network, finding that models fitted at one set of sites can transfer poorly in time and space. Malings \textit{et al.}~\cite{malings2019} developed general calibration models that are shared across sensors rather than fitted per unit, and Barcelo-Ordinas \textit{et al.}~\cite{barcelo2019} distributed calibration across a multi-hop network of ozone sensors. Sousan \textit{et al.}~\cite{sousan2025} differ from these works by transferring an online \emph{error} from one reference group, rather than a fixed model, and by using redundant identical sensors in each group. Our work keeps their single-reference design but changes what is transferred: like model-transfer approaches, we send a function, but one that the reference group re-estimates continuously in the new environment.
+
+\textit{Aerosol dependence of optical sensors.} Laboratory studies show that the response of optical low-cost sensors depends on particle size and composition \cite{kuula2020}, and reviews of calibration practice recommend calibrating in conditions that resemble the deployment \cite{giordano2021,zimmerman2022}. Tryner \textit{et al.}~\cite{tryner2020} exposed identical units of three sensor models to several aerosols and found large, aerosol-specific differences in the ratio of sensor to reference concentration. Within one aerosol, however, the SPS30 response was close to linear. This observation motivates both components of our method: a change of aerosol acts mainly as a change of gain, which shift augmentation imitates, and within an aerosol a linear map is sufficient, which mapping transfer exploits.
+
+\textit{Extrapolation by tree ensembles.} Regression trees predict piecewise-constant values bounded by the range of their training targets, so RF \cite{breiman2001} and GBR \cite{friedman2001} cannot extrapolate. Meyer and Pebesma~\cite{meyer2021} showed that tree-based environmental models become unreliable outside the area of applicability defined by their training data, and local linear forests \cite{friedberg2021} add a linear correction inside the forest to reduce this bias. Our Phase~1 diagnostic located exactly this failure in the calibration models of \cite{sousan2025}.
+
+\textit{Augmentation for unseen conditions.} When the target domain is unavailable during training, synthetic variation of the training data can expose a model to plausible shifts; domain randomisation \cite{tobin2017} is a prominent example, and magnitude scaling is a standard augmentation for sensor time series \cite{iwana2021}. Shift augmentation applies this idea with a physically motivated perturbation, a random change of sensor gain, to the calibration of sensor networks.
+
+%=====================================================================
+\section{Research Gap and Problem Formulation}
+
+The calibration model assumption of \cite{sousan2025} states that sensors of the same make, measuring the same aerosol, make similar errors. Phase~1 confirmed it in the sense used by the authors: in all twelve aerosol pairs the errors of the other groups correlated with the reference group's error at $r = 1.00$. The assumption, however, concerns errors made \emph{at the same concentration}. Two questions remain open:
+
+\begin{enumerate}
+\item[RQ1] How much of the accuracy of the original method under co-location is due to the learned calibration model, and can tree ensembles be made to use the shared error?
+\item[RQ2] Does error transfer remain useful when the non-reference groups measure a different concentration of the same aerosol than the reference group, and if not, what should the reference group share instead?
+\end{enumerate}
+
+\textit{Setting.} A network contains $G$ groups of low-cost sensors. Group $i$ reports a vector of readings $S_i(t)$ at minute $t$. In the known environment (Aerosol A) all groups are beside a reference instrument that measures $y(t)$. In the unknown environment (Aerosol B) only group 1 is beside the reference. The task is to estimate, for groups $i = 2,\dots,G$, the reference concentration at their own location from $S_i$ and from information broadcast by group 1.
+
+\textit{Assumptions and scope.} We assume, with \cite{sousan2025}, that all groups use the same sensor model and are exposed to the same aerosol type in B, and that group 1 can broadcast information in real time. We do not model meteorological effects, sensor ageing or aerosol mixtures. Group 1 may use only minutes up to the current one (causality).
+
+%=====================================================================
+\section{Proposed Methodology}
+
+\subsection{Baseline: additive error transfer}
+Following \cite{sousan2025}, each group has a prediction model $P_i$ and a calibration model $C_i$, both trained in A:
+\begin{align}
+\hat y_i(t) &= P_i\big(S_i(t)\big), \label{eq:pred}\\
+r_e(t) &= y(t) - P_1\big(S_1(t)\big), \label{eq:re}\\
+f_i(t) &= \hat y_i(t) + C_i\big(S_i(t), r_e(t)\big). \label{eq:add}
+\end{align}
+$C_i$ is trained to predict group $i$'s own error $y - \hat y_i$. As in Phase~1, the training errors in A are out-of-fold residuals from five-fold cross-validation, because the in-sample residuals of tree ensembles are close to zero. In B, $r_e$ is computed from the reference group, and Eq.~\eqref{eq:add} gives the ``after calibration'' estimate.
+
+\textit{A no-learning ablation.} Replacing $C_i$ by the identity on $r_e$ gives the \emph{direct additive} transfer
+\begin{equation}
+f^{\mathrm{dir}}_i(t) = \hat y_i(t) + r_e(t) = y(t) + \big[\hat y_i(t) - \hat y_1(t)\big]. \label{eq:direct}
+\end{equation}
+The right-hand side shows what co-location implies: the error of Eq.~\eqref{eq:direct} is the disagreement between two groups' predictions at the same minute. When the groups breathe the same air this disagreement is small, whatever the quality of the calibration.
+
+\subsection{Concentration-decoupled evaluation}
+To separate calibration skill from inter-group agreement without new measurements, we shift the stream seen by the non-reference groups. Let B contain $n$ one-minute observations. With lag $L$, group 1 observes minute $t$ while groups $2,\dots,G$ observe minute $\sigma_L(t) = (t + L) \bmod n$ and are scored against $y(\sigma_L(t))$. With $L = 0$ the protocol is that of \cite{sousan2025}. With $L = \lfloor n/2 \rfloor$, the \emph{decoupled} protocol, the non-reference groups are almost always at a different steady-state concentration level of the same aerosol, as they would be at another site exposed to the same source type. The circular shift uses every minute of B exactly once, so both protocols score the same data and differ only in what group 1 knows at the moment it broadcasts.
+
+\subsection{Shift augmentation}
+Tree ensembles fail in Eq.~\eqref{eq:add} because $r_e$ in B lies far outside its range in A. Shift augmentation creates $M$ synthetic environments from A. In copy $m$, the raw readings of every sensor $s$ are multiplied by a common gain $k_m$ and an individual jitter:
+\begin{equation}
+\tilde S^{(m)}_s(t) = k_m (1 + \epsilon_{m,s})\, S_s(t), \quad \log k_m \sim \mathcal{U}[\log 0.25, \log 4], \label{eq:aug}
+\end{equation}
+with $\epsilon_{m,s} \sim \mathcal{N}(0, 0.05^2)$ and the reference $y(t)$ unchanged. The fold models of $P_1$ and $P_i$ are applied to each copy to obtain out-of-fold errors, and $C_i$ is trained on the original rows together with the $M = 4$ copies. The gain range spans a factor of 16, wider than the factor of about 3.5 between the sensor-to-reference ratios of the four aerosols, so that the copies cover plausible shifts without being tuned to them. Only data from A are used.
+
+\subsection{Mapping transfer}
+Instead of its error, group 1 broadcasts a calibration map that it keeps re-estimating in B. Let $\bar s_1(t)$ be the mean raw reading of its sensors. At minute $t$ it fits, by least squares over minutes $0,\dots,t$,
+\begin{equation}
+y(\tau) \approx a_t + b_t\, \bar s_1(\tau), \qquad \tau \le t, \label{eq:map}
+\end{equation}
+and broadcasts $(a_t, b_t)$. The map is withheld until at least ten minutes are available and $\bar s_1$ has a standard deviation above 2~\ugm{}, so that the slope is identifiable. A linear map is justified because within one aerosol the SPS30 tracks the reference linearly (Phase~1: $r^2 \ge 0.97$ for raw readings in every aerosol).
+
+Each other group translates its readings into the scale of group 1 with a harmoniser $h_i$ learned in A, a regression from $S_i$ to $\bar s_1$, and applies the map:
+\begin{equation}
+f^{\mathrm{MT}}_i(t) = a_t + b_t\, h_i\big(S_i(t)\big). \label{eq:mt}
+\end{equation}
+We compare four harmonisers: the identity ($h_i(S_i) = \bar s_i$, no learned model), LR, RF and GBR, the last three optionally trained with shift augmentation. Shift augmentation applies naturally here, because a change of gain multiplies the readings of both groups. Before the map becomes available, $f^{\mathrm{MT}}_i$ falls back to an LR prediction model trained in A.
+
+Because Eq.~\eqref{eq:mt} contains no quantity measured at group 1's concentration, it is unaffected by the decoupling, provided both groups share the same aerosol and the map is linear. The price is that group 1 must first observe enough variation in B to estimate the map, whereas additive transfer is usable from the first minute.
+
+\subsection{What is new compared with the base paper}
+The base paper shares an error value and learns how to use it. We (i) diagnose why that design gives optimistic results under co-location, (ii) provide a protocol that removes this optimism, (iii) share an online map instead of an error and (iv) augment training data so that non-linear learners can operate outside the known environment. The prediction models, grouping schemes, metrics and data of Phase~1 are kept unchanged so that every difference can be attributed to these components.
+
+%=====================================================================
+\section{Experimental Setup}
+
+\textit{Data.} The base paper reuses chamber measurements from two earlier studies \cite{streuber2022,sousan2022}. These data are available only on request; we emailed the corresponding author to request them but received no reply, and no code was published. We therefore use the public chamber dataset of Tryner \textit{et al.}~\cite{tryner2020,tryner2020data}. It matches the original experiment in the respects the method depends on: a laboratory chamber, the same SPS30 sensor that is built into the GeoAir2 monitors of \cite{sousan2025}, several identical units operated simultaneously beside a reference instrument, and several aerosols each generated at a series of steady concentrations. Eight SPS30 units (A--H) were exposed to urban particulate matter, ammonium sulfate, Arizona road dust and wood smoke, at 9--10 levels each, with a TEOM~1405 as the PM\textsubscript{2.5} reference. The preprocessing of Phase~1 is unchanged: raw 3-s logs were cleaned of logging glitches, converted to UTC and averaged to one minute, giving 343--478 minutes per aerosol (1,665 in total) with references up to 1,048~\ugm{}. Missing values would be imputed by MICE \cite{vanbuuren2011} and readings are min--max scaled, both fitted on A only; the selected minutes contain no gaps. All $4 \times 3 = 12$ ordered aerosol pairs are used.
+
+\textit{Groupings.} With only eight sensors, the ``with replacement'' scheme R uses ten groups of three in which a sensor may appear in several groups, and the ``no replacement'' scheme NR uses four disjoint groups of two \cite{sousan2025}. Groupings are drawn with the Phase~1 seeds, so the 100 groupings per scheme are identical to those of Phase~1. Because RF is about 100 times slower to fit than LR, RF is evaluated on the first 30 of the same groupings; LR and GBR use all 100.
+
+\textit{Models.} LR, RF (100 trees) and GBR (100 trees, depth 3, learning rate 0.1) from scikit-learn \cite{pedregosa2011} with default settings otherwise and seed 42, as in Phase~1. No hyperparameter was tuned on the test aerosols. The augmentation parameters ($M = 4$, gain range 0.25--4, jitter 0.05) and the map thresholds were fixed before the full experiment and are examined in a sensitivity analysis.
+
+\textit{Methods compared.} For every pair, grouping and model we score: the raw sensor mean; the prediction model alone (``before''); the paper's additive calibration (Eq.~\ref{eq:add}); additive calibration with shift augmentation; direct additive transfer (Eq.~\ref{eq:direct}); MT with the model's harmoniser, with and without augmentation; MT with the identity harmoniser; and an ``ideal'' prediction model trained out-of-fold on B itself, an upper bound that requires a reference at every group.
+
+\textit{Metrics and tests.} As in \cite{sousan2025}, RMSE and $r^2$ are computed for each non-reference group and averaged, and the coefficient of variation (CV) is computed across groups minute by minute. Because squared Pearson correlation ignores bias, we also report $R^2 = 1 - \mathrm{SSE}/\mathrm{SST}$. Results are averaged over groupings and then over the 12 pairs. Methods are compared with the paired Wilcoxon signed-rank test over the 12 pairs \cite{wilcoxon1945,demsar2006}, with 95\% bootstrap confidence intervals for the mean difference in RMSE (10,000 resamples). The EPA performance target of RMSE $\le$ 7~\ugm{} \cite{epa2021} is reported for reference, although it was designed for ambient concentrations far below those tested here.
+
+\textit{Sensitivity analyses.} A lag sweep ($L \in \{0,1,2,5,10,20,40,80,n/2\}$ minutes, LR and GBR) shows how each method degrades as the decoupling grows, and the augmentation gain range is varied (0.5--2, 0.25--4, 0.125--8; GBR). Both use the first 20 groupings of scheme R.
+
+\textit{Environment.} Python 3.11 with NumPy, pandas, scikit-learn 1.9, SciPy and Matplotlib on an 8-core Windows PC without GPU. The code, configuration and commands that regenerate every table and figure are provided with the submission.
+
+%=====================================================================
+\section{Results}
+
+All values are produced by the submitted code. Unless stated otherwise they refer to scheme R and are means over the groupings and then over the 12 aerosol pairs. The co-located results of the paper's method are identical, run by run, to those submitted in Phase~1 (largest absolute difference in RMSE $4.5 \times 10^{-11}$~\ugm{}); for RF they are the mean of the first 30 groupings (109.9~\ugm{}) rather than the Phase~1 mean over 100 (110.1~\ugm{}).
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{fig1_concept.png}
+\caption{Additive error transfer \cite{sousan2025} and the proposed mapping transfer, and the two evaluation protocols.}
+\label{fig:concept}
+\end{figure}
+
+\begin{table}[t]
+\caption{Mean RMSE (\ugm{}) over the 12 aerosol pairs, scheme R. MT (identity) has no learned model and is the same in all three columns. Bold: best non-ideal value per column.}
+\label{tab:main}
+\centering
+\setlength{\tabcolsep}{3pt}
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{lrrrrrr}
+\toprule
+ & \multicolumn{3}{c}{Co-located (lag 0)} & \multicolumn{3}{c}{Decoupled (lag $n/2$)}\\
+\cmidrule(lr){2-4}\cmidrule(lr){5-7}
+Method & LR & RF & GBR & LR & RF & GBR\\
+\midrule
+Raw sensors & 100.8 & -- & -- & 100.8 & -- & --\\
+Before (prediction only) & 128.9 & 121.4 & 122.0 & 128.9 & 121.4 & 122.0\\
+Paper (additive, Phase 1) & 11.8 & 109.9 & 110.2 & 170.7 & 119.4 & 120.0\\
+Paper + shift aug. & 11.5 & 27.5 & 28.5 & 173.7 & 146.0 & 147.2\\
+Direct additive (no model) & 11.5 & \textbf{8.2} & \textbf{9.4} & 172.8 & 165.2 & 165.0\\
+MT (learned harmoniser) & 11.4 & 72.7 & 71.9 & \textbf{17.6} & 74.5 & 73.9\\
+MT + shift aug. & 11.9 & 27.0 & 27.0 & 17.9 & 31.8 & 31.9\\
+MT (identity) & \textbf{11.3} & 11.3 & 11.3 & \textbf{17.6} & \textbf{17.6} & \textbf{17.6}\\
+\midrule
+Ideal (trained on B) & 9.4 & 5.0 & 5.0 & 9.4 & 5.0 & 5.0\\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\subsection{RQ1: the co-located protocol}
+
+Table~\ref{tab:main} (left) and Fig.~\ref{fig:rmse} (left) reproduce the Phase~1 picture. With LR the paper's method lowers the mean RMSE from 128.9~\ugm{} before calibration to 11.8~\ugm{}, while RF and GBR remain near 110~\ugm{}. The direct additive transfer, which contains no calibration model at all, reaches 11.5~\ugm{} with LR, statistically indistinguishable from the learned calibration (paired Wilcoxon $p = 0.79$, mean difference $-0.3$~\ugm{}, 95\% CI $[-3.1, 1.8]$; Table~\ref{tab:tests}). With RF and GBR it reaches 8.2 and 9.4~\ugm{}, an order of magnitude better than their learned calibration models. Under co-location, therefore, the learned calibration model of \cite{sousan2025} adds nothing measurable to simply adding the shared error, and for tree ensembles it removes most of the benefit.
+
+Shift augmentation repairs much of the tree models' failure. Trained on the original and four gain-shifted copies of A, the calibration models of RF and GBR fall from 109.9 and 110.2 to 27.5 and 28.5~\ugm{}, an improvement in all 12 pairs for both models ($p = 4.9 \times 10^{-4}$; GBR mean difference $-81.7$~\ugm{}, 95\% CI $[-111, -52]$). They still do not reach LR, and the largest remaining error is in urban PM~$\to$~ammonium sulfate (145.7~\ugm{} for GBR), the pair with the largest change of concentration range (0--344 to 0--1,048~\ugm{}). Augmentation has no meaningful effect on LR (11.5 vs. 11.8~\ugm{}), which already extrapolates.
+
+Mapping transfer with the identity harmoniser performs like the paper's method under co-location (11.3 vs. 11.8~\ugm{}, $p = 0.91$), although it shares only two numbers per minute and never uses the reference value of the minute being estimated. It also gives the smallest spread between groups (CV 2.8\% against 8.5\% for the paper's LR method), because all groups apply the same map.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.82\textwidth]{fig2_rmse_methods.png}
+\caption{Mean RMSE over the 12 aerosol pairs (scheme R, log scale) for each method and model under the two protocols. Dotted line: EPA target of 7~\ugm{}. MT (identity) has no learned model and is drawn once.}
+\label{fig:rmse}
+\end{figure*}
+
+\subsection{RQ2: the concentration-decoupled protocol}
+
+Decoupling reverses the ranking (Table~\ref{tab:main}, right). The paper's LR method rises to 170.7~\ugm{}, worse than the uncorrected prediction (128.9~\ugm{}) in every one of the 12 pairs (mean increase 41.8~\ugm{}, 95\% CI $[25.4, 59.5]$, $p = 4.9 \times 10^{-4}$), and its $R^2$ falls to $-1.34$. The direct transfer behaves in the same way (172.8~\ugm{}), and augmentation does not help (173.7~\ugm{} for LR, 146--147~\ugm{} for the tree models). For RF and GBR the paper's method still improves on ``before'' in 8 of 12 pairs, but only because its capped corrections are small; their mean RMSE is about 120~\ugm{}.
+
+Mapping transfer is largely unaffected. With the identity harmoniser it reaches 17.6~\ugm{} ($R^2 = 0.97$), better than the paper's method in all 12 pairs (mean difference $-153$~\ugm{}, 95\% CI $[-222, -88]$, $p = 4.9 \times 10^{-4}$). A learned LR harmoniser gives the same result ($p = 0.97$), which indicates that the eight SPS30 units are similar enough that no translation between groups is needed. With tree harmonisers MT reaches about 74~\ugm{}, and shift augmentation lowers this to 31.9~\ugm{} for GBR and 31.8~\ugm{} for RF (all 12 pairs, $p = 4.9 \times 10^{-4}$), the best result for any learned tree model under decoupling. Under scheme NR the conclusions are unchanged: the paper's LR method gives 167.9~\ugm{} and MT (identity) 18.7~\ugm{}. Fig.~\ref{fig:scatter} illustrates one pair: under decoupling the paper's estimates scatter far above the reference, while MT stays near the line of equality.
+
+\begin{table}[t]
+\caption{Paired Wilcoxon signed-rank tests over the 12 pairs (RMSE in \ugm{}, scheme R). $\Delta$: mean difference, first minus second method, with 95\% bootstrap CI; ``wins'': pairs in which the first method is better.}
+\label{tab:tests}
+\centering
+\setlength{\tabcolsep}{3pt}
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{llrcrr}
+\toprule
+Protocol & Comparison & $\Delta$ & 95\% CI & wins & $p$\\
+\midrule
+Co-loc. & Direct vs. paper (LR) & $-0.3$ & $[-3.1, 1.8]$ & 6 & 0.79\\
+Co-loc. & Paper+aug vs. paper (GBR) & $-81.7$ & $[-111, -52]$ & 12 & $<$0.001\\
+Co-loc. & Paper+aug vs. paper (RF) & $-82.4$ & $[-112, -52]$ & 12 & $<$0.001\\
+Co-loc. & MT-id. vs. paper (LR) & $-0.4$ & $[-4.2, 2.9]$ & 6 & 0.91\\
+Decoup. & Paper vs. before (LR) & $+41.8$ & $[25.4, 59.5]$ & 0 & $<$0.001\\
+Decoup. & MT-id. vs. paper (LR) & $-153$ & $[-222, -88]$ & 12 & $<$0.001\\
+Decoup. & MT+aug vs. MT (GBR) & $-42.0$ & $[-75, -16]$ & 12 & $<$0.001\\
+Decoup. & MT+aug vs. paper (GBR) & $-88.1$ & $[-119, -57]$ & 12 & $<$0.001\\
+Decoup. & MT-id. vs. MT-LR & $0.0$ & $[-0.4, 0.4]$ & 5 & 0.97\\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.9\textwidth]{fig4_scatter_UPM_WS.png}
+\caption{Estimates of groups 2--10 against the TEOM reference for urban PM~$\to$~wood smoke (first grouping of scheme R). Red: paper's additive transfer; blue and green: mapping transfer. Black line: perfect agreement.}
+\label{fig:scatter}
+\end{figure*}
+
+\subsection{Sensitivity analyses}
+
+\textit{Lag.} Fig.~\ref{fig:lag} shows how strongly additive transfer depends on co-location. A lag of a single minute raises the RMSE of the paper's LR method from 11.8 to 31.2~\ugm{}, and from a lag of 40 minutes it exceeds the uncorrected prediction. MT also degrades at intermediate lags, from 11.2 to a maximum of 74.5~\ugm{} at 40 minutes, and recovers to 17.5~\ugm{} at $n/2$. A diagnostic (\texttt{diagnose\_mapping.py}) explains the peak. The map is fitted only on concentrations group 1 has already seen. In minutes in which a non-reference group reads more than 5\% above that range, the RMSE of MT is 51--160~\ugm{}; in all other minutes it is 8.1--12.2~\ugm{} at every lag. Such minutes are at most 4\% of the data, but at lags of 20--80 minutes they coincide with the highest concentrations and dominate the RMSE.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{fig3_lag_sweep.png}
+\caption{Mean RMSE over the 12 pairs against the lag between the reference group and the other groups (scheme R, first 20 groupings). MT with LR and identity harmonisers coincide.}
+\label{fig:lag}
+\end{figure}
+
+\textit{Map availability.} The reference group needs at least ten minutes of varying readings before it broadcasts a map. This held for 85.7--91.3\% of the minutes of each test aerosol; the LR fallback was used in the remainder.
+
+\textit{Gain range.} For GBR, widening the augmentation range improved MT with augmentation monotonically: 46.6, 27.2 and 20.7~\ugm{} co-located, and 50.3, 32.0 and 26.6~\ugm{} decoupled, for ranges 0.5--2, 0.25--4 and 0.125--8. The pre-specified range of 0.25--4 was therefore not the most favourable one. Augmenting the additive calibration did not help under decoupling with any range (136.8--152.6~\ugm{}).
+
+\textit{EPA target and cost.} No method met the RMSE target of 7~\ugm{} in every pair, which is expected at concentrations of up to 1,048~\ugm{}. Under decoupling, MT (identity) met it in 4 of 12 pairs and every additive method in none. Wood smoke was the hardest test aerosol for MT (39.2--42.3~\ugm{} decoupled), consistent with its distinct optical response \cite{tryner2020}. MT with the identity harmoniser needs only a running least-squares update at the reference group. The LR-based experiments took about 43~s per training aerosol on our machine, against 23--30 minutes for the tree-based ones.
+
+\section{Discussion}
+
+The results support three conclusions. First, the accuracy reported for additive error transfer under co-location says little about calibration. Because $f^{\mathrm{dir}}_i = y + (\hat y_i - \hat y_1)$, adding the shared error returns the reference reading plus the disagreement between two groups, and with identical sensors in one chamber that disagreement is small. A correction with no learned model matched the paper's learned calibration with LR and was more than ten times more accurate with tree ensembles. The ranking of models reported in \cite{sousan2025}, with GBR first, therefore reflects how each calibration model handles the shared error rather than its ability to calibrate. Our Phase~1 explanation of the tree models' failure, the inability to extrapolate, is supported by the fact that shift augmentation, which only widens the range of training errors, removes about three quarters of their error.
+
+Second, additive transfer does not survive separation of concentrations. A shared error in \ugm{} is specific to the concentration at which it was measured, so once groups see different concentrations it becomes a misleading correction, and under decoupling it is worse than no correction. This is the failure that the authors anticipated when they listed spatial distance among their limitations \cite{sousan2025}; our protocol quantifies it on the same kind of data.
+
+Third, a calibration map transfers what the calibration model assumption actually supports, namely that sensors of one make respond to one aerosol in the same way, rather than what it does not, namely that they see the same concentration. With the identity harmoniser, MT lost 6.3~\ugm{} between the co-located and decoupled protocols (11.3 to 17.6~\ugm{}), compared with 159~\ugm{} for the paper's LR method. Because MT needs no learned model, its accuracy does not depend on the choice among LR, RF and GBR; a learned harmoniser matters only if groups respond differently, and then tree models need shift augmentation to cover new concentration ranges.
+
+The trade-offs are also clear. MT needs the reference group to observe some variation in the new aerosol before a map exists, and it inherits the limits of a linear map: when a group reads above every concentration group 1 has seen, the map is extrapolated and errors grow sharply (Fig.~\ref{fig:lag}). Additive transfer has neither restriction, and if all groups genuinely share the same air, as in one room or one chamber, it remains slightly more accurate for tree models. For a network whose groups are spread across sites, our results indicate that the reference group should share its map, not its error.
+
+\section{Limitations and Threats to Validity}
+
+\textit{Simulated separation.} The decoupled protocol shifts the time series of a single chamber. It changes the concentration seen by the non-reference groups but not their aerosol, humidity or temperature, and all groups remain identical in age and handling. It is a controlled stress test of the transfer mechanism, not a substitute for a field study, and real separation will add meteorological and compositional differences that neither method models.
+
+\textit{One reference instrument.} As in \cite{sousan2025}, the TEOM both supplies group 1's information and scores the other groups. Under decoupling the scored minutes differ from those used by group 1 at the same moment, which reduces but does not remove this dependence.
+
+\textit{Data and scale.} The dataset has eight sensors, four aerosols and 1,665 minutes. Groupings in scheme R overlap heavily, so the runs are not independent; the statistical tests therefore treat the 12 aerosol pairs, not the runs, as observations, and even the pairs share aerosols. RF was evaluated on 30 rather than 100 groupings because of its cost. The original data of \cite{sousan2025}, including salt and e-cigarette aerosols, could not be used.
+
+\textit{Design choices.} MT was developed after exploratory runs on the same dataset, and the augmentation range was chosen with knowledge of the spread of sensor-to-reference ratios across all four aerosols, including the test aerosols. No parameter was tuned on test results, and the sensitivity analysis shows that the chosen range was not the best one, but some optimism from designing and evaluating on one dataset cannot be excluded. The linear map suits the SPS30 within one aerosol; sensors with strongly non-linear responses would need a richer map, and an expanding window assumes that the aerosol does not change during deployment.
+
+\section{Conclusion and Future Work}
+
+This work examined the single-reference network calibration of Sousan \textit{et al.}~\cite{sousan2025}, which shares the live error of a reference group with the rest of the network. On public chamber data with eight SPS30 sensors, we found that its accuracy under co-location is matched by adding the shared error without any learned model; that its tree-based variants fail because they cannot extrapolate, and are largely repaired by shift augmentation; and that once groups measure different concentrations, additive error transfer becomes worse than no correction. Mapping transfer, in which the reference group broadcasts a continuously updated linear calibration map, kept the mean RMSE at 17.6~\ugm{} under this decoupling, against 170.7~\ugm{} for the original method, while matching it under co-location.
+
+Future work should test mapping transfer in the field, with groups at separate sites and an independent reference for scoring, as the base paper also proposes. Three extensions follow from the limitations: a forgetting factor in the online map so that it can follow changes of aerosol, monotone non-linear maps for sensors whose response bends at high concentrations, and detection of minutes in which a group lies outside the range already observed by the reference group, where the map should not be trusted.
+
+
+%=====================================================================
+\begin{thebibliography}{99}
+
+\bibitem{sousan2025}
+S.~Sousan, R.~Wu, C.~Popoviciu, S.~Fresquez, and Y.~M. Park, ``Advancing low-cost air quality monitor calibration with machine learning methods,'' \textit{Environmental Pollution}, vol.~374, Art.~no.~126191, 2025, doi: 10.1016/j.envpol.2025.126191.
+
+\bibitem{tryner2020}
+J.~Tryner, J.~Mehaffy, D.~Miller-Lionberg, and J.~Volckens, ``Effects of aerosol type and simulated aging on performance of low-cost PM sensors,'' \textit{Journal of Aerosol Science}, vol.~150, Art.~no.~105654, 2020, doi: 10.1016/j.jaerosci.2020.105654.
+
+\bibitem{tryner2020data}
+J.~Tryner, J.~Mehaffy, D.~Miller-Lionberg, and J.~Volckens, ``Dataset associated with `Effects of aerosol type and simulated aging on performance of low-cost PM sensors','' Mountain Scholar, Colorado State University, 2020, doi: 10.25675/10217/207239.
+
+\bibitem{streuber2022}
+D.~Streuber, Y.~M. Park, and S.~Sousan, ``Laboratory and field evaluations of the GeoAir2 air quality monitor for use in indoor environments,'' \textit{Aerosol and Air Quality Research}, vol.~22, no.~8, Art.~no.~220119, 2022, doi: 10.4209/aaqr.220119.
+
+\bibitem{sousan2022}
+S.~Sousan, D.~Streuber, Y.~M. Park, V.~Coombs, J.~Pender, and E.~Soule, ``Evaluation of low-cost aerosol and gas sensors for real-time measurements of electronic cigarette exposure,'' \textit{Aerosol Science and Technology}, vol.~57, no.~2, pp.~153--164, 2023, doi: 10.1080/02786826.2022.2154192.
+
+\bibitem{kizel2018}
+F.~Kizel, Y.~Etzion, R.~Shafran-Nathan, I.~Levy, B.~Fishbain, A.~Bartonova, and D.~M. Broday, ``Node-to-node field calibration of wireless distributed air pollution sensor network,'' \textit{Environmental Pollution}, vol.~233, pp.~900--909, 2018, doi: 10.1016/j.envpol.2017.09.042.
+
+\bibitem{vajs2023}
+I.~Vajs, D.~Drajic, and Z.~Cica, ``Data-driven machine learning calibration propagation in a hybrid sensor network for air quality monitoring,'' \textit{Sensors}, vol.~23, no.~5, Art.~no.~2815, 2023, doi: 10.3390/s23052815.
+
+\bibitem{desouza2022}
+P.~deSouza, R.~Kahn, T.~Stockman, W.~Obermann, B.~Crawford, A.~Wang, J.~Crooks, J.~Li, and P.~Kinney, ``Calibrating networks of low-cost air quality sensors,'' \textit{Atmospheric Measurement Techniques}, vol.~15, no.~21, pp.~6309--6328, 2022, doi: 10.5194/amt-15-6309-2022.
+
+\bibitem{malings2019}
+C.~Malings, R.~Tanzer, A.~Hauryliuk, S.~P.~N. Kumar, N.~Zimmerman, L.~B. Kara, A.~A. Presto, and R.~Subramanian, ``Development of a general calibration model and long-term performance evaluation of low-cost sensors for air pollutant gas monitoring,'' \textit{Atmospheric Measurement Techniques}, vol.~12, no.~2, pp.~903--920, 2019, doi: 10.5194/amt-12-903-2019.
+
+\bibitem{barcelo2019}
+J.~M. Barcelo-Ordinas, P.~Ferrer-Cid, J.~Garcia-Vidal, A.~Ripoll, and M.~Viana, ``Distributed multi-scale calibration of low-cost ozone sensors in wireless sensor networks,'' \textit{Sensors}, vol.~19, no.~11, Art.~no.~2503, 2019, doi: 10.3390/s19112503.
+
+\bibitem{kuula2020}
+J.~Kuula, T.~M\"{a}kel\"{a}, M.~Aurela, K.~Teinil\"{a}, S.~Varjonen, \'{O}.~Gonz\'{a}lez, and H.~Timonen, ``Laboratory evaluation of particle-size selectivity of optical low-cost particulate matter sensors,'' \textit{Atmospheric Measurement Techniques}, vol.~13, no.~5, pp.~2413--2423, 2020, doi: 10.5194/amt-13-2413-2020.
+
+\bibitem{giordano2021}
+M.~R. Giordano, C.~Malings, S.~N. Pandis, A.~A. Presto, V.~F. McNeill, D.~M. Westervelt, M.~Beekmann, and R.~Subramanian, ``From low-cost sensors to high-quality data: A summary of challenges and best practices for effectively calibrating low-cost particulate matter mass sensors,'' \textit{Journal of Aerosol Science}, vol.~158, Art.~no.~105833, 2021, doi: 10.1016/j.jaerosci.2021.105833.
+
+\bibitem{zimmerman2022}
+N.~Zimmerman, ``Tutorial: Guidelines for implementing low-cost sensor networks for aerosol monitoring,'' \textit{Journal of Aerosol Science}, vol.~159, Art.~no.~105872, 2022, doi: 10.1016/j.jaerosci.2021.105872.
+
+\bibitem{breiman2001}
+L.~Breiman, ``Random forests,'' \textit{Machine Learning}, vol.~45, no.~1, pp.~5--32, 2001, doi: 10.1023/A:1010933404324.
+
+\bibitem{friedman2001}
+J.~H. Friedman, ``Greedy function approximation: A gradient boosting machine,'' \textit{The Annals of Statistics}, vol.~29, no.~5, pp.~1189--1232, 2001, doi: 10.1214/aos/1013203451.
+
+\bibitem{meyer2021}
+H.~Meyer and E.~Pebesma, ``Predicting into unknown space? Estimating the area of applicability of spatial prediction models,'' \textit{Methods in Ecology and Evolution}, vol.~12, no.~9, pp.~1620--1633, 2021, doi: 10.1111/2041-210X.13650.
+
+\bibitem{friedberg2021}
+R.~Friedberg, J.~Tibshirani, S.~Athey, and S.~Wager, ``Local linear forests,'' \textit{Journal of Computational and Graphical Statistics}, vol.~30, no.~2, pp.~503--517, 2021, doi: 10.1080/10618600.2020.1831930.
+
+\bibitem{tobin2017}
+J.~Tobin, R.~Fong, A.~Ray, J.~Schneider, W.~Zaremba, and P.~Abbeel, ``Domain randomization for transferring deep neural networks from simulation to the real world,'' in \textit{Proc. IEEE/RSJ Int. Conf. Intelligent Robots and Systems (IROS)}, 2017, pp.~23--30, doi: 10.1109/IROS.2017.8202133.
+
+\bibitem{iwana2021}
+B.~K. Iwana and S.~Uchida, ``An empirical survey of data augmentation for time series classification with neural networks,'' \textit{PLOS ONE}, vol.~16, no.~7, Art.~no.~e0254841, 2021, doi: 10.1371/journal.pone.0254841.
+
+\bibitem{vanbuuren2011}
+S.~van Buuren and K.~Groothuis-Oudshoorn, ``mice: Multivariate imputation by chained equations in R,'' \textit{Journal of Statistical Software}, vol.~45, no.~3, pp.~1--67, 2011, doi: 10.18637/jss.v045.i03.
+
+\bibitem{pedregosa2011}
+F.~Pedregosa \textit{et al.}, ``Scikit-learn: Machine learning in Python,'' \textit{Journal of Machine Learning Research}, vol.~12, pp.~2825--2830, 2011.
+
+\bibitem{wilcoxon1945}
+F.~Wilcoxon, ``Individual comparisons by ranking methods,'' \textit{Biometrics Bulletin}, vol.~1, no.~6, pp.~80--83, 1945, doi: 10.2307/3001968.
+
+\bibitem{demsar2006}
+J.~Dem\v{s}ar, ``Statistical comparisons of classifiers over multiple data sets,'' \textit{Journal of Machine Learning Research}, vol.~7, pp.~1--30, 2006.
+
+\bibitem{epa2021}
+U.S. Environmental Protection Agency, ``Performance testing protocols, metrics, and target values for fine particulate matter air sensors,'' Office of Research and Development, Research Triangle Park, NC, USA, Rep. EPA/600/R-20/280, 2021.
+
+\end{thebibliography}
+
+\end{document}

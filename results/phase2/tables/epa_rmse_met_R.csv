@@ -1,0 +1,12 @@
+protocol,colocated,colocated,colocated,decoupled,decoupled,decoupled
+model,GBR,LR,RF,GBR,LR,RF
+method,,,,,,
+raw,,0.0,,,0.0,
+before,0.0,0.0,0.0,0.0,0.0,0.0
+paper,0.0,5.0,0.0,0.0,0.0,0.0
+paper_aug,2.0,5.0,2.0,0.0,0.0,0.0
+direct,8.0,5.0,8.0,0.0,0.0,0.0
+mt,0.0,4.0,0.0,0.0,3.0,0.0
+mt_aug,0.0,2.0,1.0,0.0,0.0,0.0
+mt_identity,,6.0,,,4.0,
+ideal,9.0,6.0,12.0,9.0,6.0,12.0

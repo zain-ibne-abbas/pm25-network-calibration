@@ -1,0 +1,68 @@
+# Configuration for Phase 1 (reproduction) and Phase 2 (contribution).
+# Base paper: Sousan et al. (2025); data: Tryner et al. (2020). Every script reads its parameters
+# from this file, so all results can be reproduced exactly.
+
+seed: 42
+
+data:
+  raw_dir: data/raw
+  raw_logs_subdir: low_cost_sensors          # unzipped low_cost_sensors.zip
+  test_points_file: 01_sensor_mass_concentrations.csv
+  teom_file: 06_TEOM.csv
+  processed_file: data/processed/tryner_sps30_1min.csv
+  local_to_utc_hours: 6                      # Fort Collins, CO in summer = MDT = UTC-6
+  valid_range_ugm3: [0, 2000]                # raw 3-s readings outside this range are logging glitches
+  clip_negative_reference: true              # TEOM reports small negative values at zero concentration
+  aerosols:                                  # Experiment 1 steady-state aerosols used as environments
+    - Urban PM
+    - Ammonium sulfate
+    - Arizona road dust
+    - Wood smoke
+  sensors: [SPS30_A, SPS30_B, SPS30_C, SPS30_D, SPS30_E, SPS30_F, SPS30_G, SPS30_H]
+
+method:
+  models: [LR, RF, GBR]
+  oof_folds: 5                               # out-of-fold residuals used to train the calibration models
+  rf: {n_estimators: 100, min_samples_leaf: 1}
+  gbr: {n_estimators: 100, learning_rate: 0.1, max_depth: 3}
+  mice_max_iter: 10
+
+sampling:
+  n_runs: 100                                # per sampling scheme, as in the paper (100 R + 100 NR)
+  schemes:
+    R:  {n_groups: 10, group_size: 3}        # With Replacement: a sensor may appear in several groups
+    NR: {n_groups: 4,  group_size: 2}        # No Replacement: 8 sensors only allow 4 groups of 2
+    R2: {n_groups: 4,  group_size: 2}        # Phase 1 only: R with the NR shape
+
+evaluation:
+  cv_min_mean_ugm3: 1.0                      # CV is undefined near zero; timestamps below this mean are skipped
+  epa_targets: {r2: 0.70, rmse: 7.0, cv: 30.0}
+
+# ------------------------------------------------------------------ Phase 2
+phase2:
+  schemes: [R, NR]                           # grouping schemes evaluated in Phase 2
+  n_runs_by_model: {LR: 100, GBR: 100, RF: 30}   # RF: first 30 of the same groupings (compute cost)
+  augmentation:
+    n_copies: 4                              # synthetic shifted copies of Aerosol A
+    k_range: [0.25, 4.0]                     # response gain, log-uniform (a factor of 16 overall)
+    jitter_sd: 0.05                          # per-sensor relative gain jitter within one copy
+  mapping:
+    min_points: 10                           # minutes before the reference group's map is used
+    min_sd_ugm3: 2.0                         # readings must have varied before a slope is identifiable
+  protocols:                                 # lag (minutes, as rows of B) between group 1 and groups 2..G
+    colocated: 0
+    decoupled: half                          # half of the length of B: a different concentration level
+  lag_sweep:                                 # sensitivity of each transfer to the lag
+    lags: [0, 1, 2, 5, 10, 20, 40, 80, half]
+    n_runs: 20
+    scheme: R
+  k_range_sensitivity:
+    ranges: [[0.5, 2.0], [0.25, 4.0], [0.125, 8.0]]
+    n_runs: 20
+    scheme: R
+
+output:
+  tables_dir: results/tables
+  figures_dir: results/figures
+  phase2_tables_dir: results/phase2/tables
+  phase2_figures_dir: results/phase2/figures
